@@ -40,29 +40,45 @@ def compile_tasks(contract):
             [{"title": f"Implement {contract['slug']}", "test_cases": ["Verify contract acceptance checks pass"]}]
     return tasks
 
+def _contained(workdir, rel):
+    base = os.path.realpath(workdir)
+    p = os.path.realpath(os.path.join(base, rel))
+    return p if p == base or p.startswith(base + os.sep) else None
+
 def run_check(check, workdir):
-    """Returns (passed, attribution, evidence). Attribution: spec|implementation|eval."""
+    """Returns (passed, attribution, evidence). Attribution: spec|implementation|eval.
+    Hosted safety: command/eval execution is OFF unless
+    CONTRACTOS_ALLOW_COMMAND_CHECKS=1 (trusted local CLI only); file paths
+    must stay inside workdir. Prevents verified-signup RCE/secret read."""
     kind, spec = check["kind"], check.get("spec", {})
+    allow_cmd = os.environ.get("CONTRACTOS_ALLOW_COMMAND_CHECKS") == "1"
     try:
+        if kind in ("command", "deepeval", "promptfoo") and not allow_cmd:
+            return False, "eval", (f"{kind} checks disabled on hosted API; "
+                                   "run via trusted local CLI")
         if kind == "command":
             r = subprocess.run(spec["cmd"], shell=True, cwd=workdir, capture_output=True,
                                text=True, timeout=spec.get("timeout", 300))
             ok = r.returncode == spec.get("expect_exit", 0)
             return ok, "implementation", (r.stdout + r.stderr)[-800:]
         if kind in ("contains", "not_contains"):
-            p = os.path.join(workdir, spec["file"])
+            p = _contained(workdir, spec["file"])
+            if p is None:
+                return False, "spec", "file path escapes workdir"
             if not os.path.exists(p):
                 return False, "implementation", f"missing file {spec['file']}"
             found = spec["text"] in open(p, encoding="utf-8", errors="ignore").read()
             ok = found if kind == "contains" else not found
             return ok, "implementation", f"{spec['file']} contains={found}"
         if kind == "file_exists":
-            ok = os.path.exists(os.path.join(workdir, spec["file"]))
+            p = _contained(workdir, spec["file"])
+            ok = bool(p) and os.path.exists(p)
             return ok, "implementation", spec["file"]
         if kind in ("deepeval", "promptfoo"):
             # Eval-layer checks: missing runner/config is an eval attribution, not impl.
             cfg = spec.get("config", "evals/promptfooconfig.yaml" if kind == "promptfoo" else "evals/deepeval")
-            if not os.path.exists(os.path.join(workdir, cfg)):
+            cfgp = _contained(workdir, cfg)
+            if cfgp is None or not os.path.exists(cfgp):
                 return False, "eval", f"{kind} config missing: {cfg}"
             cmd = spec.get("cmd") or (f"npx promptfoo@0.128.0 eval -c {cfg} --no-cache" if kind == "promptfoo"
                                       else f"python -m pytest {cfg} -q")

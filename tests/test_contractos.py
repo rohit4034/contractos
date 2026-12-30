@@ -54,6 +54,17 @@ class TestCore(Base):
         c = self.store.put_contract(self.tid, "empty", "E", "spec", "# x", [])
         r = run_gate(self.store, self.tid, c["id"], self.tmp)
         self.assertEqual(r["attribution"], "spec")
+    def test_command_check_blocked_hosted_and_traversal(self):
+        os.environ.pop("CONTRACTOS_ALLOW_COMMAND_CHECKS", None)
+        c = self.store.put_contract(self.tid, "rce", "R", "spec", "# x", [
+            {"name": "cmd", "kind": "command", "spec": {"cmd": "echo pwned"}}])
+        r = run_gate(self.store, self.tid, c["id"], self.tmp)
+        self.assertEqual(r["verdict"], "fail")
+        self.assertIn("disabled on hosted", r["detail"][0]["evidence"])
+        c2 = self.store.put_contract(self.tid, "trav", "T", "spec", "# x", [
+            {"name": "f", "kind": "contains", "spec": {"file": "/etc/hostname", "text": ""}}])
+        r2 = run_gate(self.store, self.tid, c2["id"], self.tmp)
+        self.assertEqual(r2["verdict"], "fail")
     def test_eval_missing_config_attribution(self):
         c = self.store.put_contract(self.tid, "ev", "Ev", "spec", "# x", [
             {"name": "pf", "kind": "promptfoo", "spec": {"config": "nope.yaml"}}])

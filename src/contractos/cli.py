@@ -46,6 +46,7 @@ def main(argv=None):
         ids = [store.add_task(tenant, c["id"], t["title"], t["test_cases"]) for t in compile_tasks(c)]
         print(json.dumps({"tasks": len(ids)}))
     elif a.cmd == "gate":
+        os.environ.setdefault("CONTRACTOS_ALLOW_COMMAND_CHECKS", "1")  # trusted local CLI
         r = run_gate(store, tenant, by_slug[a.slug]["id"], a.workdir, a.commit, a.pr)
         print(json.dumps(r, indent=1))
         return 0 if r["verdict"] == "pass" else 1
