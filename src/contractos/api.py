@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from . import SPEC_VERSIONS, __version__
 from .core import compile_tasks, import_contract_file, run_gate
 from .learning import LearningLoop
-from . import mailer, ui
+from . import ecosystem, mailer, ui
 from .store import Store
 
 store = Store(os.environ.get("CONTRACTOS_DB", "contractos.db"))
@@ -46,7 +46,8 @@ def health():
     ai["decision_available"] = ai["nim_key_present"]
     ai["embedding_backend"] = ("nim:" + ai["embed_model"] + " if entitled, else "
                                "hf:BAAI/bge-small-en-v1.5 fallback (probed not entitled 2026-12-31)")
-    return {"ok": True, "version": __version__, "specs": SPEC_VERSIONS,
+    from .agents import AGENTS as _AGENTS
+    return {"ok": True, "version": __version__, "specs": SPEC_VERSIONS, "agents": list(_AGENTS),
             "store": "sqlite-wal", "ai": ai, **mailer.status()}
 
 @app.get("/.well-known/agent-card.json")
@@ -55,7 +56,8 @@ def agent_card(request: Request):
     return {"name": "ContractOS", "description": "Contract layer for AI-native development: "
             "versioned skills/specs as contracts, task compiler, proof gate with failure "
             "attribution and self-learning loop.",
-            "version": __version__, "protocolVersion": "1.0.1", "url": base + "/a2a",
+            "version": __version__, "protocolVersion": "1.0", "url": base + "/a2a",
+            "supportedInterfaces": [{"url": base + "/a2a", "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}],
             "capabilities": {"streaming": False, "pushNotifications": False},
             "defaultInputModes": ["application/json"], "defaultOutputModes": ["application/json"],
             "skills": [{"id": "proof-gate", "name": "Run proof gate",
@@ -63,7 +65,10 @@ def agent_card(request: Request):
                         "tags": ["evals", "contracts", "gate"]},
                        {"id": "contract-registry", "name": "Contract registry",
                         "description": "Versioned Agent Skills / AGENTS.md / specs with acceptance checks.",
-                        "tags": ["skills", "specs"]}],
+                        "tags": ["skills", "specs"]}] + [
+                       {"id": f"agent-{n}", "name": f"{n.title()} agent",
+                        "description": d["role"], "tags": ["agent", n]}
+                       for n, d in __import__("contractos.agents", fromlist=["AGENTS"]).AGENTS.items()],
             "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}},
             "security": [{"bearer": []}]}
 
@@ -250,8 +255,27 @@ def tasks(authorization: str = Header(""), x_api_key: str = Header("")):
 async def gate(cid: str, req: Request, authorization: str = Header(""), x_api_key: str = Header("")):
     u = auth(authorization, x_api_key, "user")
     b = await req.json() if await req.body() else {}
-    return run_gate(store, u["tenant_id"], cid, b.get("workdir", "."),
+    out = run_gate(store, u["tenant_id"], cid, b.get("workdir", "."),
                     b.get("commit", ""), b.get("pr", ""))
+    out["repo_impact"] = ecosystem.gate_impact_context(
+        b.get("repo_project_id", ""), b.get("symbol_id", ""))
+    return out
+
+@app.get("/ecosystem/status")
+def ecosystem_status(authorization: str = Header(""), x_api_key: str = Header("")):
+    auth(authorization, x_api_key)
+    return ecosystem.ecosystem_status()
+
+@app.get("/ecosystem/repo-intelligence/projects")
+def ecosystem_projects(authorization: str = Header(""), x_api_key: str = Header("")):
+    auth(authorization, x_api_key)
+    return ecosystem.repo_projects()
+
+@app.get("/ecosystem/repo-intelligence/impact")
+def ecosystem_impact(project_id: str, symbol_id: str,
+                     authorization: str = Header(""), x_api_key: str = Header("")):
+    auth(authorization, x_api_key)
+    return ecosystem.repo_impact(project_id, symbol_id)
 
 @app.get("/proofs")
 def proofs(authorization: str = Header(""), x_api_key: str = Header("")):
@@ -277,8 +301,20 @@ MCP_TOOLS = [
      "inputSchema": {"type": "object", "properties": {"contract_id": {"type": "string"},
                      "workdir": {"type": "string"}}, "required": ["contract_id"]}},
     {"name": "list_proofs", "description": "Recent proof results", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "repo_impact", "description": "Repo Intelligence impact analysis for a symbol (ecosystem)",
+     "inputSchema": {"type": "object", "properties": {"project_id": {"type": "string"},
+                     "symbol_id": {"type": "string"}}, "required": ["project_id", "symbol_id"]}},
     {"name": "learning_report", "description": "Self-learning: clusters, candidates, calibration",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "list_agents", "description": "Seven ContractOS agents + loop order",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "run_agent", "description": "Run one agent: architect|compiler|builder|proof|reviewer|learning|watcher",
+     "inputSchema": {"type": "object", "properties": {"agent": {"type": "string"},
+                     "goal": {"type": "string"}, "contract_id": {"type": "string"},
+                     "workdir": {"type": "string"}}, "required": ["agent"]}},
+    {"name": "run_agent_loop", "description": "Orchestrated agent loop; halts at human review gate",
+     "inputSchema": {"type": "object", "properties": {"goal": {"type": "string"},
+                     "contract_id": {"type": "string"}, "workdir": {"type": "string"}}}},
 ]
 
 @app.post("/mcp")
@@ -307,8 +343,19 @@ async def mcp(req: Request, authorization: str = Header(""), x_api_key: str = He
             out = run_gate(store, t, args["contract_id"], args.get("workdir", "."))
         elif name == "list_proofs":
             out = store.list_proofs(t)
+        elif name == "repo_impact":
+            out = ecosystem.repo_impact(args["project_id"], args["symbol_id"])
         elif name == "learning_report":
             out = LearningLoop(store).run(t)
+        elif name == "list_agents":
+            from .agents import AGENTS, LOOP_ORDER
+            out = {"agents": AGENTS, "loop_order": LOOP_ORDER}
+        elif name == "run_agent":
+            from .agents import run_agent
+            out = run_agent(store, t, args.pop("agent"), actor=u["email"], **args)
+        elif name == "run_agent_loop":
+            from .agents import run_loop
+            out = run_loop(store, t, actor=u["email"], **args)
         else:
             return JSONResponse({"jsonrpc": "2.0", "id": mid,
                                  "error": {"code": -32602, "message": f"unknown tool {name}"}})
@@ -321,11 +368,69 @@ async def mcp(req: Request, authorization: str = Header(""), x_api_key: str = He
 async def a2a(req: Request, authorization: str = Header(""), x_api_key: str = Header("")):
     u = auth(authorization, x_api_key, "user")
     b = await req.json()
+    params = b.get("params", {})
+    skill = params.get("skill", "")
+    data = {"contracts": len(store.list_contracts(u["tenant_id"])),
+            "proofs": store.list_proofs(u["tenant_id"], 5)}
+    if skill.startswith("agent-"):
+        from .agents import run_agent
+        kw = {k: params[k] for k in ("goal", "contract_id", "workdir") if k in params}
+        data = run_agent(store, u["tenant_id"], skill[6:], actor=u["email"], **kw)
     return {"jsonrpc": "2.0", "id": b.get("id"), "result": {
-        "kind": "task", "status": {"state": "completed"},
-        "artifacts": [{"parts": [{"kind": "data", "data": {
-            "contracts": len(store.list_contracts(u["tenant_id"])),
-            "proofs": store.list_proofs(u["tenant_id"], 5)}}]}]}}
+        "kind": "task", "status": {"state": "TASK_STATE_COMPLETED"},
+        "artifacts": [{"parts": [{"kind": "data", "data": data}]}]}}
+
+@app.get("/agents")
+def agents_list(authorization: str = Header(""), x_api_key: str = Header("")):
+    auth(authorization, x_api_key)
+    from .agents import AGENTS, LOOP_ORDER
+    return {"agents": AGENTS, "loop_order": LOOP_ORDER, "human_final_approver": True}
+
+@app.get("/agents/runs")
+def agents_runs(authorization: str = Header(""), x_api_key: str = Header("")):
+    u = auth(authorization, x_api_key)
+    from .agents import list_runs
+    return list_runs(store, u["tenant_id"])
+
+@app.post("/agents/loop")
+async def agents_loop(req: Request, authorization: str = Header(""), x_api_key: str = Header("")):
+    u = auth(authorization, x_api_key, "user")
+    b = await req.json() if await req.body() else {}
+    from .agents import run_loop
+    return run_loop(store, u["tenant_id"], goal=b.get("goal", ""),
+                    contract_id=b.get("contract_id", ""), workdir=b.get("workdir", "."),
+                    files=b.get("files"), actor=u["email"])
+
+@app.post("/agents/apply/{review_id}")
+def agents_apply(review_id: str, authorization: str = Header(""), x_api_key: str = Header("")):
+    """Human-approved architect draft -> registered contract version."""
+    u = auth(authorization, x_api_key, "admin")
+    from .review import list_items
+    item = next((i for i in list_items(store, u["tenant_id"], "")
+                 if i["id"] == review_id), None)
+    if not item:
+        raise HTTPException(404, "review item not found")
+    if item["status"] not in ("approved", "edited"):
+        raise HTTPException(409, f"not approved (status={item['status']}) — human gate")
+    draft = item["payload"].get("draft_contract")
+    if not draft:
+        raise HTTPException(422, "review item has no draft contract")
+    c = store.put_contract(u["tenant_id"], draft["slug"], draft["title"],
+                           draft.get("kind", "spec"), draft["body"], draft.get("checks", []))
+    store.audit(u["tenant_id"], u["email"], "agent.architect.applied", draft["slug"])
+    return {"applied": True, "contract": c}
+
+@app.post("/agents/{name}/run")
+async def agent_run(name: str, req: Request, authorization: str = Header(""), x_api_key: str = Header("")):
+    u = auth(authorization, x_api_key, "user")
+    b = await req.json() if await req.body() else {}
+    from .agents import run_agent
+    kw = {k: b[k] for k in ("goal", "slug", "contract_id", "workdir", "files",
+                             "commit", "pr", "transcripts") if k in b}
+    out = run_agent(store, u["tenant_id"], name, actor=u["email"], **kw)
+    if out.get("error", "").startswith("unknown agent"):
+        raise HTTPException(404, out["error"])
+    return out
 
 @app.get("/review")
 def review_list(status: str = "pending", authorization: str = Header(""), x_api_key: str = Header("")):

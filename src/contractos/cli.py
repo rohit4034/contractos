@@ -16,6 +16,12 @@ def main(argv=None):
     g = sub.add_parser("gate"); g.add_argument("slug"); g.add_argument("--workdir", default=".")
     g.add_argument("--commit", default=""); g.add_argument("--pr", default="")
     sub.add_parser("learn")
+    sub.add_parser("agents")
+    ag = sub.add_parser("agent"); ag.add_argument("name")
+    ag.add_argument("--goal", default=""); ag.add_argument("--slug", default="")
+    ag.add_argument("--workdir", default=".")
+    lp = sub.add_parser("loop"); lp.add_argument("--goal", default="")
+    lp.add_argument("--slug", default=""); lp.add_argument("--workdir", default=".")
     sub.add_parser("graph")
     s = sub.add_parser("serve"); s.add_argument("--port", type=int, default=8080)
     sub.add_parser("mcp-stdio")
@@ -50,6 +56,21 @@ def main(argv=None):
         r = run_gate(store, tenant, by_slug[a.slug]["id"], a.workdir, a.commit, a.pr)
         print(json.dumps(r, indent=1))
         return 0 if r["verdict"] == "pass" else 1
+    elif a.cmd == "agents":
+        from .agents import AGENTS, LOOP_ORDER
+        print(json.dumps({"agents": AGENTS, "loop_order": LOOP_ORDER}, indent=1))
+    elif a.cmd == "agent":
+        from .agents import run_agent
+        kw = {}
+        if a.goal: kw["goal"] = a.goal
+        if a.slug: kw["contract_id"] = by_slug[a.slug]["id"]
+        if a.name in ("builder", "proof"): kw["workdir"] = a.workdir
+        print(json.dumps(run_agent(store, tenant, a.name, actor="cli", **kw), indent=1, default=str))
+    elif a.cmd == "loop":
+        from .agents import run_loop
+        cid = by_slug[a.slug]["id"] if a.slug else ""
+        print(json.dumps(run_loop(store, tenant, goal=a.goal, contract_id=cid,
+                                  workdir=a.workdir, actor="cli"), indent=1, default=str))
     elif a.cmd == "learn":
         print(json.dumps(LearningLoop(store).run(tenant), indent=1, default=str))
     elif a.cmd == "graph":

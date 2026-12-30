@@ -15,7 +15,7 @@ import json, os, urllib.request, urllib.error
 
 EMBED_MODEL = os.environ.get("CONTRACTOS_EMBED_MODEL", "nvidia/nemotron-3.5-embed-8b")
 DECISION_MODEL = os.environ.get("CONTRACTOS_DECISION_MODEL", "nvidia/nemotron-3.5-decision-8b")
-CHAT_MODEL = os.environ.get("CONTRACTOS_CHAT_MODEL", "qwen/qwen4-35b-a3b")
+CHAT_MODEL = os.environ.get("CONTRACTOS_CHAT_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")  # serving + tool-calling, checked 31 Dec 2026
 BASE = "https://integrate.api.nvidia.com/v1"
 
 def _key():
@@ -77,3 +77,21 @@ def status():
             "decision_model": DECISION_MODEL, "chat_model": CHAT_MODEL,
             "embeddings_probe_2026_12_31": "nemotron-3.5-embed-8b 400 DEGRADED; "
             "nv-embed* 410 EOL; arctic-embed-l 404 not entitled -> BGE-small fallback"}
+
+
+def chat(messages, tools=None, max_tokens=1200, temperature=0.2):
+    """NIM chat completions (OpenAI-compatible). Honest fallback: no key or
+    non-200 -> content None + source deterministic_fallback, never faked."""
+    if not _key():
+        return {"content": None, "source": "deterministic_fallback", "reason": "no NVIDIA_API_KEY"}
+    payload = {"model": CHAT_MODEL, "messages": messages,
+               "max_tokens": max_tokens, "temperature": temperature}
+    if tools:
+        payload["tools"] = tools
+    status, body = _post("/chat/completions", payload, timeout=60)
+    if status != 200 or not isinstance(body, dict):
+        return {"content": None, "source": "deterministic_fallback",
+                "reason": f"nim chat {status}: {str(body)[:160]}"}
+    msg = (body.get("choices") or [{}])[0].get("message", {})
+    return {"content": msg.get("content"), "tool_calls": msg.get("tool_calls"),
+            "source": "nim", "model": CHAT_MODEL}

@@ -55,6 +55,16 @@ python3 -m unittest discover -s tests -q
 ```
 Docker / Dokploy: `docker compose up` (web:8080, named volume for the DB).
 
+## Agentic system (v1.2)
+Seven NIM-backed agents operate the loop — Architect (idea→draft contract,
+human-gated), Compiler (spec→tasks+test cases), Builder (sandbox implement,
+PR only after gate green, never pushes), Proof (gate + Nemotron attribution),
+Reviewer (adversarial), Learning (clustering→review queue), Watcher (drift).
+Orchestrator: `POST /agents/loop`, MCP `run_agent`/`run_agent_loop`, A2A
+skills `agent-*`, CLI `contractos agents|agent|loop`. Runs persisted+audited;
+NIM unavailable => deterministic fallback, reported honestly. See
+docs/ARCHITECTURE.md.
+
 ## Weakest point
 The learning loop's auto-apply path is deliberately conservative: candidate
 regression tests still need a human-supplied executable spec, so today almost
