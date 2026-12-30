@@ -1,0 +1,10 @@
+{"agents-md": [
+  {"name": "tests-pass", "kind": "command", "spec": {"cmd": "python3 -m unittest discover -s tests -q", "timeout": 300}},
+  {"name": "readme-exists", "kind": "file_exists", "spec": {"file": "README.md"}},
+  {"name": "review-queue-present", "kind": "contains", "spec": {"file": "src/contractos/review.py", "text": "def decide"}},
+  {"name": "learning-present", "kind": "contains", "spec": {"file": "src/contractos/learning.py", "text": "cluster_failures"}},
+  {"name": "agent-card", "kind": "contains", "spec": {"file": "src/contractos/api.py", "text": "agent-card.json"}}
+ ],
+ "contractos-gate": [
+  {"name": "gate-code", "kind": "contains", "spec": {"file": "src/contractos/core.py", "text": "def run_gate"}}
+ ]}

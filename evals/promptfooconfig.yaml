@@ -1,0 +1,7 @@
+# Promptfoo 0.128.0 — gate contract descriptions for clarity (deterministic assertions)
+description: ContractOS contract clarity
+providers: [echo]
+prompts: ["{{contract}}"]
+tests:
+  - vars: {contract: "MUST cite the page for every answer"}
+    assert: [{type: contains, value: "MUST"}]

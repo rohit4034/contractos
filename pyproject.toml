@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "contractos"
+version = "1.1.0"
+description = "Contract layer for AI-native development"
+requires-python = ">=3.11"
+dependencies = ["fastapi==0.170.8", "uvicorn>=0.38"]
+[project.optional-dependencies]
+evals = ["deepeval==4.3.7"]
+mcp = ["mcp==2.4.1"]
+[project.scripts]
+contractos = "contractos.cli:main"
+[tool.setuptools.packages.find]
+where = ["src"]

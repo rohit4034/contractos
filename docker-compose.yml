@@ -1,0 +1,12 @@
+services:
+  web:
+    build: .
+    environment:
+      CONTRACTOS_DB: /data/contractos.db
+    entrypoint: ["python", "-m", "contractos.entrypoint"]
+    volumes:
+      - contractos-data:/data
+      - /home/opc/projects/contractos/.deploy/contractos.env:/run/secrets/contractos.env:ro
+    expose: ["8080"]
+volumes:
+  contractos-data:
